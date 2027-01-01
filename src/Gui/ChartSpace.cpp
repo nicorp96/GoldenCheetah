@@ -17,6 +17,7 @@
  */
 
 #include "ChartSpace.h"
+#include "TileStyle.h"
 
 #include "AbstractView.h"
 #include "Athlete.h"
@@ -34,8 +35,8 @@ double gl_major;
 static double gl_wheelscale = 6; // rate we scroll for wheel events
 static double gl_near = 20; // close to boundary in pixels (will be factored by dpiXFactor)
 
-static QIcon grayConfig, whiteConfig, accentConfig;
-static QIcon grayEdit, whiteEdit, accentEdit;
+// shared by all tiles
+static QIcon configIcon, editIcon;
 
 ChartSpaceItemRegistry *ChartSpaceItemRegistry::_instance;
 
@@ -311,6 +312,18 @@ ChartSpaceItem::underMouse()
     return false;
 }
 
+// icon at the top of a tile, highlighted when a click would activate it
+void
+ChartSpaceItem::paintIcon(QPainter *painter, const QRectF &area, const QIcon &icon, bool active)
+{
+    if (active) {
+        painter->setPen(Qt::NoPen);
+        painter->setBrush(TileStyle::track(RGBColor(color())));
+        painter->drawRoundedRect(area.adjusted(10,10,-10,-10), TILERADIUS, TILERADIUS);
+    }
+    painter->drawPixmap(area.adjusted(25,25,-25,-25).toRect(), icon.pixmap(QSize(ROWHEIGHT, ROWHEIGHT)));
+}
+
 // ChartSpaceItems need to show they are in config mode
 void
 ChartSpaceItem::paint(QPainter *painter, const QStyleOptionGraphicsItem *opt, QWidget *widget) {
@@ -319,7 +332,7 @@ ChartSpaceItem::paint(QPainter *painter, const QStyleOptionGraphicsItem *opt, QW
     else painter->setBrush(RGBColor(color()));
 
     QPainterPath path;
-    path.addRoundedRect(QRectF(0,0,geometry().width(),geometry().height()), ROWHEIGHT/5, ROWHEIGHT/5);
+    path.addRoundedRect(QRectF(0,0,geometry().width(),geometry().height()), TILERADIUS, TILERADIUS);
     painter->setPen(Qt::NoPen);
     //painter->fillPath(path, brush.color());
     painter->drawPath(path);
@@ -327,9 +340,7 @@ ChartSpaceItem::paint(QPainter *painter, const QStyleOptionGraphicsItem *opt, QW
     //XXXpainter->drawLine(QLineF(0,ROWHEIGHT*2,geometry().width(),ROWHEIGHT*2));
     //painter->fillRect(QRectF(0,0,geometry().width()+1,geometry().height()+1), brush);
     //titlefont.setWeight(QFont::Bold);
-    if (GCColor::luminance(RGBColor(color())) < 127) painter->setPen(QColor(200,200,200));
-    else painter->setPen(QColor(70,70,70));
-
+    painter->setPen(TileStyle::muted(RGBColor(color())));
     painter->setFont(parent->titlefont);
     painter->drawText(QPointF(ROWHEIGHT /2.0f, QFontMetrics(parent->titlefont, parent->device()).height()), name);
 
@@ -338,72 +349,20 @@ ChartSpaceItem::paint(QPainter *painter, const QStyleOptionGraphicsItem *opt, QW
 
     // not dragging so we can get to work painting the rest
 
-    // config icon
-    if (showconfig) {
-        if (parent->state != ChartSpace::DRAG && underMouse()) {
+    // config and edit icons only show up when they can be used, so that
+    // the values are what stands out the rest of the time
+    if (parent->state != ChartSpace::DRAG && underMouse()) {
 
-            if (inCorner()) {
-
-                // if hovering over the button show a background to indicate
-                // that pressing a button is good
-                QPainterPath path;
-                path.addRoundedRect(QRectF(geometry().width()-40-ROWHEIGHT,0,
-                                    ROWHEIGHT+40, ROWHEIGHT+40), ROWHEIGHT/5, ROWHEIGHT/5);
-                painter->setPen(Qt::NoPen);
-                QColor darkgray(RGBColor(color()).lighter(200));
-                painter->setBrush(darkgray);
-                painter->drawPath(path);
-                painter->fillRect(QRectF(geometry().width()-40-ROWHEIGHT, 0, ROWHEIGHT+40-(ROWHEIGHT/5), ROWHEIGHT+40), QBrush(darkgray));
-                painter->fillRect(QRectF(geometry().width()-40-ROWHEIGHT, ROWHEIGHT/5, ROWHEIGHT+40, ROWHEIGHT+40-(ROWHEIGHT/5)), QBrush(darkgray));
-
-                // draw the config button and make it more obvious
-                // when hovering over the card
-                painter->drawPixmap(geometry().width()-20-(ROWHEIGHT*1), 20, ROWHEIGHT*1, ROWHEIGHT*1, accentConfig.pixmap(QSize(ROWHEIGHT*1, ROWHEIGHT*1)));
-
-            } else {
-
-                // hover on card - make it more obvious there is a config button
-                painter->drawPixmap(geometry().width()-20-(ROWHEIGHT*1), 20, ROWHEIGHT*1, ROWHEIGHT*1, whiteConfig.pixmap(QSize(ROWHEIGHT*1, ROWHEIGHT*1)));
-            }
-
-        } else painter->drawPixmap(geometry().width()-20-(ROWHEIGHT*1), 20, ROWHEIGHT*1, ROWHEIGHT*1, grayConfig.pixmap(QSize(ROWHEIGHT*1, ROWHEIGHT*1)));
-    }
-
-    // edit icon
-    if (showedit) {
-        if (parent->state != ChartSpace::DRAG && underMouse()) {
-
-            if (inEdit()) {
-
-                // if hovering over the button show a background to indicate
-                // that pressing a button is good
-                painter->setPen(Qt::NoPen);
-                QColor darkgray(RGBColor(color()).lighter(200));
-                painter->setBrush(darkgray);
-                painter->fillRect(QRectF(geometry().width()-80-2*ROWHEIGHT, 0, ROWHEIGHT + 40, ROWHEIGHT + 40), QBrush(darkgray));
-
-                // draw the edit button and make it more obvious
-                // when hovering over the card
-                painter->drawPixmap(geometry().width()-60-(2*ROWHEIGHT), 20, ROWHEIGHT, ROWHEIGHT, accentEdit.pixmap(QSize(ROWHEIGHT, ROWHEIGHT)));
-
-            }
-            else {
-
-                // hover on card - make it more obvious there is a edit button
-                painter->drawPixmap(geometry().width()-60-(2*ROWHEIGHT), 20, ROWHEIGHT, ROWHEIGHT, whiteEdit.pixmap(QSize(ROWHEIGHT, ROWHEIGHT)));
-            }
-
-        }
-        else painter->drawPixmap(geometry().width()-60-(2*ROWHEIGHT), 20, ROWHEIGHT, ROWHEIGHT, grayEdit.pixmap(QSize(ROWHEIGHT, ROWHEIGHT)));
+        const double size = ROWHEIGHT + 40;
+        if (showconfig) paintIcon(painter, QRectF(geometry().width()-size, 0, size, size), configIcon, inCorner());
+        if (showedit) paintIcon(painter, QRectF(geometry().width()-(2*size), 0, size, size), editIcon, inEdit());
     }
 
     // thin border
     if (!drag) {
         QPainterPath path;
-        path.addRoundedRect(QRectF(1*dpiXFactor,1*dpiXFactor,geometry().width()-(2*dpiXFactor),geometry().height()-(2*dpiXFactor)), ROWHEIGHT/5, ROWHEIGHT/5);
-        QColor edge(RGBColor(color()));
-        edge = edge.darker(105);
-        QPen pen(edge);
+        path.addRoundedRect(QRectF(1*dpiXFactor,1*dpiXFactor,geometry().width()-(2*dpiXFactor),geometry().height()-(2*dpiXFactor)), TILERADIUS, TILERADIUS);
+        QPen pen(TileStyle::edge(RGBColor(color()), underMouse()));
         pen.setWidth(3*dpiXFactor);
         painter->setPen(pen);
         painter->setBrush(Qt::NoBrush);
@@ -666,18 +625,16 @@ ChartSpace::updateGeometry()
 void
 ChartSpace::configChanged(qint32 why)
 {
-    grayConfig = colouredIconFromPNG(":images/configure.png", GColor(COVERVIEWBACKGROUND).lighter(75));
-    whiteConfig = colouredIconFromPNG(":images/configure.png", QColor(100,100,100));
-    accentConfig = colouredIconFromPNG(":images/configure.png", QColor(150,150,150));
-
-    grayEdit = colouredIconFromPNG(":images/tile-edit.png", GColor(COVERVIEWBACKGROUND).lighter(75));
-    whiteEdit = colouredIconFromPNG(":images/tile-edit.png", QColor(100, 100, 100));
-    accentEdit = colouredIconFromPNG(":images/tile-edit.png", QColor(150, 150, 150));
+    // mid gray is visible on light and dark tiles
+    configIcon = colouredIconFromPNG(":images/configure.png", QColor(127,127,127));
+    editIcon = colouredIconFromPNG(":images/tile-edit.png", QColor(127,127,127));
 
     // set fonts
-    bigfont.setPixelSize(pixelSizeForFont(bigfont, ROWHEIGHT *2.5f));
+    bigfont.setPixelSize(pixelSizeForFont(bigfont, ROWHEIGHT *2.1f));
     bigfont.setHintingPreference(QFont::HintingPreference::PreferNoHinting);
-    titlefont.setPixelSize(pixelSizeForFont(titlefont, ROWHEIGHT)); // need a bit of space
+    titlefont.setPixelSize(pixelSizeForFont(titlefont, ROWHEIGHT *0.75f)); // quieter than the value
+    bigfont.setWeight(QFont::DemiBold);
+    titlefont.setWeight(QFont::Medium);
     titlefont.setHintingPreference(QFont::HintingPreference::PreferNoHinting);
     midfont.setPixelSize(pixelSizeForFont(midfont, ROWHEIGHT *0.8f));
     midfont.setHintingPreference(QFont::HintingPreference::PreferNoHinting);

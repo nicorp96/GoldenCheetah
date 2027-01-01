@@ -28,6 +28,7 @@
 #include "PaceZones.h"
 
 #include "PMCData.h"
+#include "TileStyle.h"
 #include "RideMetadata.h"
 #include "SpecialFields.h"
 
@@ -65,11 +66,101 @@ OverviewItemConfig::registerItems()
     registry.addItem(OverviewItemType::RPE,        QObject::tr("RPE"),        QObject::tr("RPE Widget"),                         OverviewScope::ANALYSIS,                                           RPEOverviewItem::create);
     registry.addItem(OverviewItemType::INTERVAL,   QObject::tr("Intervals"),  QObject::tr("Interval Bubble Chart"),              OverviewScope::ANALYSIS,                                           IntervalOverviewItem::createInterval);
     registry.addItem(OverviewItemType::ACTIVITIES, QObject::tr("Activities"), QObject::tr("Activities Bubble Chart"),            OverviewScope::TRENDS|OverviewScope::PLAN,                         IntervalOverviewItem::createActivities);
-    registry.addItem(OverviewItemType::PMC,        QObject::tr("PMC"),        QObject::tr("PMC Status Summary"),                 OverviewScope::ANALYSIS,                                           PMCOverviewItem::create);
+    registry.addItem(OverviewItemType::PMC,        QObject::tr("PMC"),        QObject::tr("PMC Status Summary"),                 OverviewScope::ANALYSIS|OverviewScope::TRENDS|OverviewScope::PLAN, PMCOverviewItem::create);
     registry.addItem(OverviewItemType::ROUTE,      QObject::tr("Route"),      QObject::tr("Route Summary"),                      OverviewScope::ANALYSIS,                                           RouteOverviewItem::create);
     registry.addItem(OverviewItemType::DONUT,      QObject::tr("Donut"),      QObject::tr("Metric breakdown by category"),       OverviewScope::TRENDS|OverviewScope::PLAN,                         DonutOverviewItem::create);
 
     return true;
+}
+
+// space kept clear at the left and right of every tile
+static const double MARGIN = ROWHEIGHT / 2.0;
+
+// the background a tile, or something drawn on top of a tile, is painted on
+static QColor tileBackground(QGraphicsWidget *tile)
+{
+    ChartSpaceItem *item = dynamic_cast<ChartSpaceItem*>(tile);
+    return item ? RGBColor(item->color()) : GColor(CCARDBACKGROUND);
+}
+
+// a change, as colored text on a tinted pill. Returns the width needed, and
+// only measures when there is no painter.
+static double paintChange(QPainter *painter, ChartSpaceItem *item, QPointF left, const QString &change, bool better)
+{
+    if (change == "") return 0;
+
+    QFontMetricsF fm(item->parent->smallfont);
+    const double width = fm.horizontalAdvance(change) + ROWHEIGHT*0.6;
+    if (painter == NULL) return width;
+
+    const QColor background = tileBackground(item);
+    QColor color = change == "0%" ? TileStyle::muted(background)
+                                  : better ? TileStyle::good(background) : TileStyle::bad(background);
+    QColor tint = color;
+    tint.setAlpha(30);
+
+    const double height = ROWHEIGHT*0.95;
+    QRectF pill(left.x(), left.y()-(height/2), width, height);
+    painter->setPen(Qt::NoPen);
+    painter->setBrush(tint);
+    painter->drawRoundedRect(pill, height/2, height/2);
+    painter->setPen(color);
+    painter->setFont(item->parent->smallfont);
+    painter->drawText(pill, Qt::AlignCenter, change);
+    return width;
+}
+
+// the value of a tile with its units and how it compares to what is usual,
+// left aligned under the title. A long value is shrunk to fit, and the change
+// is dropped when there is no room for it. Reserved is space needed on the right.
+static void paintValue(QPainter *painter, ChartSpaceItem *item, const QString &value, const QString &units,
+                       const QString &change = "", bool better = true, double reserved = 0, bool italic = false)
+{
+    const double gap = ROWHEIGHT * 0.3;
+    const double width = item->geometry().width() - (MARGIN*2) - reserved;
+    const double height = item->geometry().height();
+
+    QFont font = item->parent->bigfont;
+    font.setItalic(italic);
+    const double unitswidth = units == "" ? 0 : gap + QFontMetricsF(item->parent->smallfont).horizontalAdvance(units);
+    const double valuewidth = QFontMetricsF(font).horizontalAdvance(value);
+    if (valuewidth > 0 && valuewidth + unitswidth > width)
+        font.setPixelSize(qMax(ROWHEIGHT/2, int(font.pixelSize() * (width-unitswidth) / valuewidth)));
+    QFontMetricsF fm(font);
+
+    // centered in what is left below the title, or at the top when there is a chart below
+    const double mid = height > (ROWHEIGHT*6) ? ROWHEIGHT*2.9 : (ROWHEIGHT*1.5) + ((height - (ROWHEIGHT*2)) / 2.0);
+    const double baseline = mid + (fm.capHeight() / 2.0);
+
+    painter->setPen(TileStyle::text(tileBackground(item)));
+    painter->setFont(font);
+    painter->drawText(QPointF(MARGIN, baseline), value);
+    double x = MARGIN + fm.horizontalAdvance(value);
+
+    if (units != "") {
+        painter->setPen(TileStyle::muted(tileBackground(item)));
+        painter->setFont(item->parent->smallfont);
+        painter->drawText(QPointF(x + gap, baseline), units);
+        x += unitswidth;
+    }
+
+    if (x + gap + paintChange(NULL, item, QPointF(), change, better) <= MARGIN + width)
+        paintChange(painter, item, QPointF(x + gap, mid), change, better);
+}
+
+// highest, average and lowest next to a sparkline
+static void paintRange(QPainter *painter, ChartSpaceItem *item, const QRectF &sparkline,
+                       const QString &upper, const QString &mean, const QString &lower)
+{
+    QRectF area = sparkline.adjusted(0, 0, 20-MARGIN, 0);
+    painter->setPen(TileStyle::muted(tileBackground(item)));
+    painter->setFont(item->parent->smallfont);
+    painter->drawText(area, Qt::AlignRight | Qt::AlignTop, upper);
+    painter->drawText(area, Qt::AlignRight | Qt::AlignBottom, lower);
+
+    // no room for three lines on a small tile
+    if (area.height() > QFontMetricsF(item->parent->smallfont).height() * 3)
+        painter->drawText(area, Qt::AlignRight | Qt::AlignVCenter, mean);
 }
 
 static void setFilter(ChartSpaceItem *item, Specification &spec)
@@ -763,7 +854,7 @@ ZoneOverviewItem::configChanged(qint32)
     // x-axis labels etc
     barcategoryaxis = new QBarCategoryAxis(this);
     barcategoryaxis->setLabelsFont(parent->midfont);
-    barcategoryaxis->setLabelsColor(QColor(100,100,100));
+    barcategoryaxis->setLabelsColor(TileStyle::muted(tileBackground(this)));
     barcategoryaxis->setGridLineVisible(false);
     barcategoryaxis->setCategories(categories);
 
@@ -1483,6 +1574,7 @@ RPEOverviewItem::setData(RideItem *item)
     else avg = 0;
 
     // which way up should the arrow be?
+    change = TileStyle::percentChange(v, avg);
     up = v > avg ? true : false;
 
     // add some space, if only one value +/- 10%
@@ -1567,6 +1659,7 @@ MetricOverviewItem::setData(RideItem *item)
     else avg = 0;
 
     // which way up should the arrow be?
+    change = TileStyle::percentChange(v, avg);
     up = v > avg ? true : false;
     up = (metric && metric->isLowerBetter()) ? !up : up;
 
@@ -1916,7 +2009,8 @@ MetaOverviewItem::setData(RideItem *item)
         else avg = 0;
 
         // which way up should the arrow be?
-        up = v > avg ? true : false;
+        change = TileStyle::percentChange(v, avg);
+    up = v > avg ? true : false;
 
         // add some space, if only one value +/- 10%
         double diff = (max-min)/10.0f;
@@ -1943,17 +2037,44 @@ void
 PMCOverviewItem::setData(RideItem *item)
 {
     if (item == NULL || item->ride() == NULL) return;
+    setDate(item->dateTime.date());
+}
 
+void
+PMCOverviewItem::setDateRange(DateRange dr)
+{
+    // where we are now, or where we were at the end of a season in the past
+    QDate today = QDate::currentDate();
+    setDate(dr.to.isValid() && dr.to < today ? dr.to : today);
+}
+
+void
+PMCOverviewItem::setDate(QDate date)
+{
     // get lts, sts, sb, rr for the input metric
     PMCData *pmc = parent->context->athlete->getPMCFor(symbol);
 
-    QDate date = item ? item->dateTime.date() : QDate();
     lts = pmc->lts(date);
     sts = pmc->sts(date);
     stress = pmc->stress(date);
     sb = pmc->sb(date);
     rr = pmc->rr(date);
 
+    // and how they moved in a week
+    QDate before = date.addDays(-7);
+    ltschange = lts - pmc->lts(before);
+    stschange = sts - pmc->sts(before);
+
+    update();
+}
+
+// what the value means, using the same limits as PMCData::sbColor
+static QString formDescription(double sb)
+{
+    if (sb < -40) return PMCOverviewItem::tr("High risk");
+    if (sb < -5) return PMCOverviewItem::tr("Training");
+    if (sb <= 15) return PMCOverviewItem::tr("Fresh");
+    return PMCOverviewItem::tr("Detraining");
 }
 
 static bool lessthan(const aggmeta &a, const aggmeta &b)
@@ -2059,7 +2180,7 @@ DonutOverviewItem::setDateRange(DateRange dr)
     connect(add, SIGNAL(hovered(QPieSlice*,bool)), this, SLOT(hoverSlice(QPieSlice*,bool)));
 
     add->setPieSize(0.7);
-    add->setHoleSize(0.5);
+    add->setHoleSize(0.56);
 
     // setup the slices
     int maxslices=8; // more than this and we aggregate into a category 'other'
@@ -2082,28 +2203,27 @@ DonutOverviewItem::setDateRange(DateRange dr)
     // now do the colors
     double i=1;
     QColor min=GColor(CPLOTMARKER);
-    QColor max=GCColor::invertColor(GColor(CCARDBACKGROUND));
+    QColor max=TileStyle::track(tileBackground(this));
     bool exploded=false;
     foreach(QPieSlice *slice, add->slices()) {
 
         //slice->setExploded();
         slice->setLabelVisible();
-        slice->setPen(Qt::NoPen);
+        slice->setPen(QPen(tileBackground(this), 8)); // gap between slices
 
         // gradient color
-        QColor color = QColor(min.red() + (double(max.red()-min.red()) * (i/double(add->slices().count()))),
-                              min.green() + (double(max.green()-min.green()) * (i/double(add->slices().count()))),
-                              min.blue() + (double(max.blue()-min.blue()) * (i/double(add->slices().count()))));
+        QColor color = QColor(min.red() + (double(max.red()-min.red()) * (i/double(add->slices().count()+1))),
+                              min.green() + (double(max.green()-min.green()) * (i/double(add->slices().count()+1))),
+                              min.blue() + (double(max.blue()-min.blue()) * (i/double(add->slices().count()+1))));
 
         slice->setColor(color);
-        slice->setLabelColor(QColor(150,150,150));
+        slice->setLabelColor(TileStyle::muted(tileBackground(this)));
         if (values.count() <= minslices) slice->setLabelFont(parent->midfont);
         else slice->setLabelFont(parent->tinyfont);
 
-        // set the largest value that isn't duff to exploded and red, so it stands out from the rest
+        // set the largest value that isn't duff to the full accent color, so it stands out from the rest
         if (exploded == false && slice->label() != "blank" && slice->label() != "other") {
-            slice->setExploded(true);
-            slice->setColor(QColor(Qt::darkRed));
+            slice->setColor(min);
             exploded=true;
             i--; // save a hue
         }
@@ -2788,50 +2908,22 @@ DonutOverviewItem::itemGeometryChanged() {
 void
 KPIOverviewItem::itemPaint(QPainter *painter, const QStyleOptionGraphicsItem *, QWidget *) {
 
-    double addy = 0;
-    if (units != "") addy = QFontMetrics(parent->smallfont).height();
-
-    // mid is slightly higher to account for space around title, move mid up
-    double mid = (ROWHEIGHT*1.5f) + ((geometry().height() - (ROWHEIGHT*2)) / 2.0f) - (addy/2);
-
-    // if we're deep enough to show the sparkline then stop
-    if (geometry().height() > (ROWHEIGHT*6)) mid=((ROWHEIGHT*1.5f) + (ROWHEIGHT*3) / 2.0f) - (addy/2);
-
-    // we align centre and mid
-    QFontMetrics fm(parent->bigfont);
-    QRectF rect = QFontMetrics(parent->bigfont, parent->device()).boundingRect(value);
-
-    painter->setPen(GColor(CPLOTMARKER));
-    painter->setFont(parent->bigfont);
-    painter->drawText(QPointF((geometry().width() - rect.width()) / 2.0f,
-                              mid + (fm.ascent() / 3.0f)), value); // divided by 3 to account for "gap" at top of font
-
-    // now units
-    if (units != "" && addy > 0) {
-        painter->setPen(QColor(100,100,100));
-        painter->setFont(parent->smallfont);
-
-        painter->drawText(QPointF((geometry().width() - QFontMetrics(parent->smallfont).horizontalAdvance(units)) / 2.0f,
-                              mid + (fm.ascent() / 3.0f) + addy), units); // divided by 3 to account for "gap" at top of font
-    }
-
+    paintValue(painter, this, value, units);
 
     // paint the range and mean if the chart is shown
     if (progressbar->isVisible()) {
         //sparkline->paint(painter, option, widget);
 
-        // in small font max min at top bottom right of chart
-        double bottom = progressbar->geometry().top() + (ROWHEIGHT*2.5);
-        double left = ROWHEIGHT*2;
-        double right = geometry().width()-(ROWHEIGHT*2);
+        // start and stop go below the ends of the bar
+        QRectF labels(MARGIN, progressbar->geometry().top() + (ROWHEIGHT*1.6), geometry().width()-(MARGIN*2), ROWHEIGHT);
 
-        painter->setPen(QColor(100,100,100));
+        painter->setPen(TileStyle::muted(tileBackground(this)));
         painter->setFont(parent->smallfont);
 
         QString stoptext = istime ? time_to_string(stop, true) : Utils::removeDP(QString("%1").arg(stop));
         QString starttext = istime ? time_to_string (start, true) : Utils::removeDP(QString("%1").arg(start));
-        painter->drawText(QPointF(right - QFontMetrics(parent->smallfont).horizontalAdvance(stoptext), bottom), stoptext);
-        painter->drawText(QPointF(left, bottom), starttext);
+        painter->drawText(labels, Qt::AlignRight | Qt::AlignTop, stoptext);
+        painter->drawText(labels, Qt::AlignLeft | Qt::AlignTop, starttext);
 
         // percentage in mid font...
         if (geometry().height() >= (ROWHEIGHT*8)) {
@@ -2839,17 +2931,9 @@ KPIOverviewItem::itemPaint(QPainter *painter, const QStyleOptionGraphicsItem *, 
             double percent = round((progressbar->getCurrentValue()-start)/(stop-start) * 100.0);
             QString percenttext = Utils::removeDP(QString("%1%").arg(percent));
 
-            QFontMetrics mfm(parent->midfont);
-            QRectF mrect = QFontMetrics(parent->midfont, parent->device()).boundingRect(percenttext);
-
             if (!percenttext.startsWith("nan") && !percenttext.startsWith("inf") && percenttext != "0%") {
-
-                // title color, copied code from chartspace.cpp, should really be a cleaner way to get these
-                if (GCColor::luminance(GColor(CCARDBACKGROUND)) < 127) painter->setPen(QColor(200,200,200));
-                else painter->setPen(QColor(70,70,70));
-
-                painter->setFont(parent->midfont);
-                painter->drawText(QPointF((geometry().width() - mrect.width()) / 2.0f, (ROWHEIGHT * 4.5) + mid + (mfm.ascent() / 3.0f)), percenttext); // divided by 3 to account for "gap" at top of font
+                painter->setPen(TileStyle::text(tileBackground(this)));
+                painter->drawText(labels, Qt::AlignHCenter | Qt::AlignTop, percenttext);
             }
         }
     }
@@ -3046,7 +3130,8 @@ DataOverviewItem::itemPaint(QPainter *painter, const QStyleOptionGraphicsItem *,
     bold.setBold(true);
 
     // normal just grey, we highlight with plot marker
-    QColor cnormal = (GCColor::luminance(GColor(CCARDBACKGROUND)) < 127) ? QColor(200,200,200) : QColor(70,70,70);
+    QColor cnormal = TileStyle::text(tileBackground(this));
+    QColor cmuted = TileStyle::muted(tileBackground(this));
 
 
     // step 2: where is the mouse hovering, paint a background etc ....
@@ -3139,7 +3224,7 @@ DataOverviewItem::itemPaint(QPainter *painter, const QStyleOptionGraphicsItem *,
     // step 3: paint the table from here ....
     painter->setFont(normal);
     painter->setRenderHint(QPainter::Antialiasing);
-    painter->setPen(QPen(cnormal, 4, Qt::SolidLine, Qt::RoundCap));
+    painter->setPen(QPen(cmuted, 4, Qt::SolidLine, Qt::RoundCap));
 
     if (multirow) {
 
@@ -3179,7 +3264,7 @@ DataOverviewItem::itemPaint(QPainter *painter, const QStyleOptionGraphicsItem *,
         }
 
         // separator for heading from data
-        painter->setPen(QPen(cnormal, 4, Qt::SolidLine, Qt::RoundCap));
+        painter->setPen(QPen(TileStyle::track(tileBackground(this)), 4, Qt::SolidLine, Qt::RoundCap));
         painter->drawLine(paintarea.topLeft() + QPointF(0, lineheight * 2.2),
                           paintarea.topRight() + QPointF(0, lineheight * 2.2));
 
@@ -3243,6 +3328,7 @@ DataOverviewItem::itemPaint(QPainter *painter, const QStyleOptionGraphicsItem *,
         }
 
         // value - right aligned
+        painter->setPen(cnormal);
         yoffset = paintarea.topLeft().y()+lineheight;
         for(int i=0; i<values.count(); i++) {
 
@@ -3269,70 +3355,19 @@ DataOverviewItem::itemPaint(QPainter *painter, const QStyleOptionGraphicsItem *,
 void
 RPEOverviewItem::itemPaint(QPainter *painter, const QStyleOptionGraphicsItem *, QWidget *) {
 
-    // we need the metric units
-    double addy = 0;
-    if (rperating->isVisible()) addy=ROWHEIGHT*2; // shift up for rperating
-
-    // mid is slightly higher to account for space around title, move mid up
-    double mid = (ROWHEIGHT*1.5f) + ((geometry().height() - (ROWHEIGHT*2)) / 2.0f) - (addy/2);
-
-    // if we're deep enough to show the sparkline then stop
-    if (geometry().height() > (ROWHEIGHT*6)) mid=((ROWHEIGHT*1.5f) + (ROWHEIGHT*3) / 2.0f) - (addy/2);
-
-    // we align centre and mid
-    QFontMetrics fm(parent->bigfont);
-    QRectF rect = QFontMetrics(parent->bigfont, parent->device()).boundingRect(value);
-
-    painter->setPen(GColor(CPLOTMARKER));
-    painter->setFont(parent->bigfont);
-    painter->drawText(QPointF((geometry().width() - rect.width()) / 2.0f, mid + (fm.ascent() / 3.0f)), value); // divided by 3 to account for "gap" at top of font
-    painter->drawText(QPointF((geometry().width() - rect.width()) / 2.0f, mid + (fm.ascent() / 3.0f)), value); // divided by 3 to account for "gap" at top of font
+    paintValue(painter, this, value, "", change, up);
 
     // paint the range and mean if the chart is shown
-    if (showrange && sparkline && sparkline->isVisible()) {
-
-        // in small font max min at top bottom right of chart
-        double top = sparkline->geometry().top();
-        double bottom = sparkline->geometry().bottom();
-        double right = sparkline->geometry().right();
-
-        painter->setPen(QColor(100,100,100));
-        painter->setFont(parent->smallfont);
-
-        painter->drawText(QPointF(right - QFontMetrics(parent->smallfont).horizontalAdvance(upper) - 80,
-                              top - 40 + (fm.ascent() / 2.0f)), upper);
-        painter->drawText(QPointF(right - QFontMetrics(parent->smallfont).horizontalAdvance(lower) - 80,
-                              bottom -40), lower);
-
-        painter->setPen(QColor(50,50,50));
-        painter->drawText(QPointF(right - QFontMetrics(parent->smallfont).horizontalAdvance(mean) - 80,
-                              ((top+bottom)/2) + (fm.tightBoundingRect(mean).height()/2) - 60), mean);
-    }
-
-    // regardless we always show up/down/same
-    QPointF bl = QPointF((geometry().width() - rect.width()) / 2.0f, mid + (fm.ascent() / 3.0f));
-    QRectF trect = fm.tightBoundingRect(value);
-    QRectF trirect(bl.x() + trect.width() + ROWHEIGHT,
-                   bl.y() - trect.height(), trect.height()*0.66f, trect.height());
-
-    // trend triangle
-    QPainterPath triangle;
-    painter->setBrush(QBrush(QColor(up ? Qt::darkGreen : Qt::darkRed)));
-    painter->setPen(Qt::NoPen);
-
-    triangle.moveTo(trirect.left(), (trirect.top()+trirect.bottom())/2.0f);
-    triangle.lineTo((trirect.left() + trirect.right()) / 2.0f, up ? trirect.top() : trirect.bottom());
-    triangle.lineTo(trirect.right(), (trirect.top()+trirect.bottom())/2.0f);
-    triangle.lineTo(trirect.left(), (trirect.top()+trirect.bottom())/2.0f);
-
-    painter->drawPath(triangle);
+    if (showrange && sparkline && sparkline->isVisible()) paintRange(painter, this, sparkline->geometry(), upper, mean, lower);
 }
 
 void
 MetricOverviewItem::itemPaint(QPainter *painter, const QStyleOptionGraphicsItem *, QWidget *) {
 
-    // put the medal up so all else paints over it
-    if (parent->scope == OverviewScope::ANALYSIS && metric && metric->isDate() == false && rank < 4) {
+    const bool activity = parent->scope == OverviewScope::ANALYSIS && metric && metric->isDate() == false;
+    double reserved = 0; // space taken by the medal
+
+    if (activity && rank < 4) {
 
         // paint a medal
         QPixmap *medal;
@@ -3343,91 +3378,24 @@ MetricOverviewItem::itemPaint(QPainter *painter, const QStyleOptionGraphicsItem 
         case 3: medal=&bronze; break;
         }
 
-        // draw unscaled
-        painter->setClipRect(0,0,geometry().width(),geometry().height());
-        painter->drawPixmap(QPointF(ROWHEIGHT, ROWHEIGHT*2), *medal);
+        // at the right with the rank below it, above the range of the sparkline
+        QFontMetricsF fm(parent->smallfont);
+        const double high = ROWHEIGHT*1.5, wide = high * medal->width() / medal->height();
+        reserved = qMax(wide, fm.horizontalAdvance(beststring)) + MARGIN;
+        QRectF area(geometry().width()-reserved, ROWHEIGHT*1.55, reserved-MARGIN, high);
+        painter->setRenderHint(QPainter::SmoothPixmapTransform);
+        painter->drawPixmap(QRectF(area.center().x() - (wide/2), area.top(), wide, high), *medal, medal->rect());
 
-        // rank
-        if (beststring == tr("Career"))  painter->setPen(GColor(CPLOTMARKER));
-        else painter->setPen(QPen(QColor(150,150,150)));
-        painter->setFont(parent->midfont);
-        painter->drawText(QRectF(0, (ROWHEIGHT*2)+medal->height()+10, medal->width()+(ROWHEIGHT*2), ROWHEIGHT*2), beststring, Qt::AlignTop|Qt::AlignHCenter);
-    }
-
-    double addy = 0;
-    if (units != "" && units != tr("seconds")) addy = QFontMetrics(parent->smallfont).height();
-
-    // mid is slightly higher to account for space around title, move mid up
-    double mid = (ROWHEIGHT*1.5f) + ((geometry().height() - (ROWHEIGHT*2)) / 2.0f) - (addy/2);
-
-    // if we're deep enough to show the sparkline then stop
-    if (geometry().height() > (ROWHEIGHT*6)) mid=((ROWHEIGHT*1.5f) + (ROWHEIGHT*3) / 2.0f) - (addy/2);
-
-    // we align centre and mid
-    bool prevItalic = parent->bigfont.italic();
-    parent->bigfont.setItalic(overridden);
-    QFontMetrics fm(parent->bigfont);
-    QRectF rect = QFontMetrics(parent->bigfont, parent->device()).boundingRect(value);
-
-    painter->setPen(GColor(CPLOTMARKER));
-    painter->setFont(parent->bigfont);
-    painter->drawText(QPointF((geometry().width() - rect.width()) / 2.0f,
-                              mid + (fm.ascent() / 3.0f)), value); // divided by 3 to account for "gap" at top of font
-    parent->bigfont.setItalic(prevItalic);
-
-    // now units
-    if (units != "" && addy > 0) {
-        painter->setPen(QColor(100,100,100));
+        painter->setPen(TileStyle::muted(tileBackground(this)));
         painter->setFont(parent->smallfont);
-
-        painter->drawText(QPointF((geometry().width() - QFontMetrics(parent->smallfont).horizontalAdvance(units)) / 2.0f,
-                              mid + (fm.ascent() / 3.0f) + addy), units); // divided by 3 to account for "gap" at top of font
+        painter->drawText(QRectF(area.left(), area.bottom(), area.width(), fm.height()), Qt::AlignHCenter | Qt::AlignTop, beststring);
     }
+
+    // activities show how they compare to the last 30 days
+    paintValue(painter, this, value, units == tr("seconds") ? "" : units, activity ? change : "", up, reserved, overridden);
 
     // paint the range and mean if the chart is shown
-    if (showrange && sparkline && sparkline->isVisible()) {
-        //sparkline->paint(painter, option, widget);
-
-        // in small font max min at top bottom right of chart
-        double top = sparkline->geometry().top();
-        double bottom = sparkline->geometry().bottom();
-        double right = sparkline->geometry().right();
-
-        painter->setPen(QColor(100,100,100));
-        painter->setFont(parent->smallfont);
-
-        painter->drawText(QPointF(right - QFontMetrics(parent->smallfont).horizontalAdvance(upper) - 80,
-                              top - 40 + (fm.ascent() / 2.0f)), upper);
-        painter->drawText(QPointF(right - QFontMetrics(parent->smallfont).horizontalAdvance(lower) - 80,
-                              bottom -40), lower);
-
-        painter->setPen(QColor(50,50,50));
-        painter->drawText(QPointF(right - QFontMetrics(parent->smallfont).horizontalAdvance(mean) - 80,
-                              ((top+bottom)/2) + (fm.tightBoundingRect(mean).height()/2) - 60), mean);
-    }
-
-    // regardless we always show up/down/same
-    QPointF bl = QPointF((geometry().width() - rect.width()) / 2.0f, mid + (fm.ascent() / 3.0f));
-    QRectF trect = fm.tightBoundingRect(value);
-    QRectF trirect(bl.x() + trect.width() + ROWHEIGHT,
-                   bl.y() - trect.height(), trect.height()*0.66f, trect.height());
-
-    // activity show if current one is up or down on trend for last 30 days..
-    if (parent->scope == OverviewScope::ANALYSIS && metric && !metric->isDate()) {
-
-        // trend triangle
-        QPainterPath triangle;
-        painter->setBrush(QBrush(QColor(up ? Qt::darkGreen : Qt::darkRed)));
-        painter->setPen(Qt::NoPen);
-
-        triangle.moveTo(trirect.left(), (trirect.top()+trirect.bottom())/2.0f);
-        triangle.lineTo((trirect.left() + trirect.right()) / 2.0f, up ? trirect.top() : trirect.bottom());
-        triangle.lineTo(trirect.right(), (trirect.top()+trirect.bottom())/2.0f);
-        triangle.lineTo(trirect.left(), (trirect.top()+trirect.bottom())/2.0f);
-
-        painter->drawPath(triangle);
-    }
-
+    if (showrange && sparkline && sparkline->isVisible()) paintRange(painter, this, sparkline->geometry(), upper, mean, lower);
 }
 
 QRectF
@@ -3527,7 +3495,8 @@ TopNOverviewItem::itemPaint(QPainter *painter, const QStyleOptionGraphicsItem *,
     QRectF barrect = QRectF(0,10, width, 30);
 
     // text color
-    QColor cnormal = (GCColor::luminance(GColor(CCARDBACKGROUND)) < 127) ? QColor(200,200,200) : QColor(70,70,70);
+    QColor cnormal = TileStyle::text(tileBackground(this));
+    QColor cmuted = TileStyle::muted(tileBackground(this));
 
     // PAINT
     for (int i=0; i<maxrows && i<ranked.count(); i++) {
@@ -3550,7 +3519,7 @@ TopNOverviewItem::itemPaint(QPainter *painter, const QStyleOptionGraphicsItem *,
         }
 
         // rank
-        painter->setPen(cnormal);
+        painter->setPen(cmuted);
         painter->drawText(paintarea.topLeft()+QPointF(margins, margins+(i*rowheight)+fm.ascent()), QString("%1.").arg(i+1));
 
         // date
@@ -3572,12 +3541,15 @@ TopNOverviewItem::itemPaint(QPainter *painter, const QStyleOptionGraphicsItem *,
         QRectF bar(offset+paintarea.left()+numrect.width()+daterect.width()+(margins*3), paintarea.top()+margins+(i*rowheight)+fm.ascent()-35, width, barrect.height());
 
         // draw rects
-        QBrush brush(QColor(100,100,100,100));
-        painter->fillRect(fullbar, brush);
-        QBrush markerbrush(ranked[i].color);
-        painter->fillRect(bar, markerbrush);
+        const double round = barrect.height() / 2;
+        painter->setPen(Qt::NoPen);
+        painter->setBrush(TileStyle::track(tileBackground(this)));
+        painter->drawRoundedRect(fullbar, round, round);
+        painter->setBrush(ranked[i].color);
+        painter->drawRoundedRect(bar.normalized(), round, round);
 
         // value
+        painter->setPen(cnormal);
         painter->drawText(paintarea.topLeft()+QPointF(numrect.width()+daterect.width()+fullbar.width()+(margins*4),0)+QPointF(margins, margins+(i*rowheight)+fm.ascent()), ranked[i].value);
 
     }
@@ -3590,26 +3562,17 @@ MetaOverviewItem::itemPaint(QPainter *painter, const QStyleOptionGraphicsItem *,
 
     if (!sparkline && fieldtype != GcFieldType::NO_FIELD_SET) { // textual metadata field
 
-        // mid is slightly higher to account for space around title, move mid up
-        double mid = (ROWHEIGHT*1.5f) + ((geometry().height() - (ROWHEIGHT*2)) / 2.0f);
-
-        // we align centre and mid
-        QFontMetrics fm(parent->bigfont);
-
         if (fieldtype == GcFieldType::FIELD_TEXTBOX) {
             // long texts need to be formatted into a smaller font an word wrapped
-            painter->setPen(QColor(150,150,150));
+            painter->setPen(TileStyle::text(tileBackground(this)));
             painter->setFont(parent->smallfont);
 
             // draw text and wrap / truncate to bounding rectangle
-            painter->drawText(QRectF(ROWHEIGHT, ROWHEIGHT*2.5, geometry().width()-(ROWHEIGHT*2),
-                                                   geometry().height()-(ROWHEIGHT*4)), value);
+            painter->drawText(QRectF(MARGIN, ROWHEIGHT*2, geometry().width()-(MARGIN*2),
+                                                   geometry().height()-(ROWHEIGHT*2.5)), Qt::TextWordWrap, value);
         } else {
 
             // any other kind of metadata just paint it
-            painter->setPen(GColor(CPLOTMARKER));
-            painter->setFont(parent->bigfont);
-
             QString displayValue(value);
             if ((fieldtype == GcFieldType::FIELD_DATE) && (symbol == "Start Date")) {
                 displayValue = (QDate(1900, 1, 1).addDays(value.toInt())).toString("dd/MM/yyyy");
@@ -3618,79 +3581,16 @@ MetaOverviewItem::itemPaint(QPainter *painter, const QStyleOptionGraphicsItem *,
                 displayValue = (QTime(0, 0).addSecs(value.toInt())).toString("hh:mm:ss");
             }
 
-            QRectF rect = QFontMetrics(parent->bigfont, parent->device()).boundingRect(displayValue);
-
-            painter->drawText(QPointF((geometry().width() - rect.width()) / 2.0f,
-                    mid + (fm.ascent() / 3.0f)), displayValue); // divided by 3 to account for "gap" at top of font
+            paintValue(painter, this, displayValue, "");
         }
     }
 
     if (sparkline) { // if its a numeric metadata field
 
-        double addy = 0;
-
-        // mid is slightly higher to account for space around title, move mid up
-        double mid = (ROWHEIGHT*1.5f) + ((geometry().height() - (ROWHEIGHT*2)) / 2.0f) - (addy/2);
-
-        // if we're deep enough to show the sparkline then stop
-        if (geometry().height() > (ROWHEIGHT*6)) mid=((ROWHEIGHT*1.5f) + (ROWHEIGHT*3) / 2.0f) - (addy/2);
-
-        // we align centre and mid
-        QFontMetrics fm(parent->bigfont);
-        QRectF rect = QFontMetrics(parent->bigfont, parent->device()).boundingRect(value);
-
-        painter->setPen(GColor(CPLOTMARKER));
-        painter->setFont(parent->bigfont);
-        painter->drawText(QPointF((geometry().width() - rect.width()) / 2.0f,
-                                  mid + (fm.ascent() / 3.0f)), value); // divided by 3 to account for "gap" at top of font
-        painter->drawText(QPointF((geometry().width() - rect.width()) / 2.0f,
-                                  mid + (fm.ascent() / 3.0f)), value); // divided by 3 to account for "gap" at top of font
+        paintValue(painter, this, value, "", showrange ? change : "", up);
 
         // paint the range and mean if the chart is shown
-        if (showrange && sparkline) {
-
-            if (sparkline->isVisible()) {
-            //sparkline->paint(painter, option, widget);
-
-            // in small font max min at top bottom right of chart
-            double top = sparkline->geometry().top();
-            double bottom = sparkline->geometry().bottom();
-            double right = sparkline->geometry().right();
-
-            painter->setPen(QColor(100,100,100));
-            painter->setFont(parent->smallfont);
-
-            painter->drawText(QPointF(right - QFontMetrics(parent->smallfont).horizontalAdvance(upper) - 80,
-                                  top - 40 + (fm.ascent() / 2.0f)), upper);
-            painter->drawText(QPointF(right - QFontMetrics(parent->smallfont).horizontalAdvance(lower) - 80,
-                                  bottom -40), lower);
-
-
-            painter->setPen(QColor(50,50,50));
-            painter->drawText(QPointF(right - QFontMetrics(parent->smallfont).horizontalAdvance(mean) - 80,
-                                  ((top+bottom)/2) + (fm.tightBoundingRect(mean).height()/2) - 60), mean);
-            }
-
-            // regardless we always show up/down/same
-            QPointF bl = QPointF((geometry().width() - rect.width()) / 2.0f, mid + (fm.ascent() / 3.0f));
-            QRectF trect = fm.tightBoundingRect(value);
-            QRectF trirect(bl.x() + trect.width() + ROWHEIGHT,
-                           bl.y() - trect.height(), trect.height()*0.66f, trect.height());
-
-
-            // trend triangle
-            QPainterPath triangle;
-            painter->setBrush(QBrush(QColor(up ? Qt::darkGreen : Qt::darkRed)));
-            painter->setPen(Qt::NoPen);
-
-            triangle.moveTo(trirect.left(), (trirect.top()+trirect.bottom())/2.0f);
-            triangle.lineTo((trirect.left() + trirect.right()) / 2.0f, up ? trirect.top() : trirect.bottom());
-            triangle.lineTo(trirect.right(), (trirect.top()+trirect.bottom())/2.0f);
-            triangle.lineTo(trirect.left(), (trirect.top()+trirect.bottom())/2.0f);
-
-            painter->drawPath(triangle);
-
-        }
+        if (showrange && sparkline->isVisible()) paintRange(painter, this, sparkline->geometry(), upper, mean, lower);
     }
 }
 
@@ -3701,99 +3601,51 @@ PMCOverviewItem::itemPaint(QPainter *painter, const QStyleOptionGraphicsItem *, 
     // here: http://home.trainingpeaks.com/blog/article/4-new-mobile-features-you-should-know-about
     // as written by Ben Pryhoda their Senior Director of Product, Device and API Integrations
     // we will make this configurable later anyway, as calling SB 'Form' is rather dodgy.
-    QFontMetrics tfm(parent->titlefont, parent->device());
-    QFontMetrics bfm(parent->bigfont, parent->device());
+    struct Measure { QString name, value, detail; QColor color; };
+    const QColor background = tileBackground(this);
+    const QColor normal = TileStyle::text(background);
+    const QString week = tr("%1 in 7 days");
 
-    // 4 measures to show, depending upon how much space
-    // so prioritise - SB then LTS, STS, RR
+    // in order of priority, how many are shown depends upon how much space there is
+    const QList<Measure> measures = {
+        { tr("Form"), TileStyle::signedNumber(sb), formDescription(sb), PMCData::sbColor(sb, normal) },
+        { tr("Fitness"), QString("%1").arg(round(lts)), week.arg(TileStyle::signedNumber(ltschange)), PMCData::ltsColor(lts, normal) },
+        { tr("Fatigue"), QString("%1").arg(round(sts)), week.arg(TileStyle::signedNumber(stschange)), PMCData::stsColor(sts, normal) },
+        { tr("Risk"), TileStyle::signedNumber(rr), tr("ramp rate"), PMCData::rrColor(rr, normal) }
+    };
 
-    double nexty = ROWHEIGHT;
-    //
-    // Stress Balance
-    //
-    painter->setPen(QColor(200,200,200));
-    painter->setFont(parent->titlefont);
-    QString string = QString(tr("Form"));
-    QRectF rect = tfm.boundingRect(string);
-    painter->drawText(QPointF(ROWHEIGHT / 2.0f,
-                              nexty + (tfm.ascent() / 3.0f)), string); // divided by 3 to account for "gap" at top of font
-    nexty += rect.height() + 30;
+    // side by side when all of them fit across a shallow tile, otherwise stacked
+    const bool wide = geometry().width() > ROWHEIGHT*28 && deep < 12;
+    const int count = wide ? 4 : deep > 14 ? 4 : deep > 11 ? 3 : deep > 7 ? 2 : 1;
+    const double width = (geometry().width() - (MARGIN*2)) / (wide ? count : 1);
+    const double height = (geometry().height() - MARGIN) / (wide ? 1 : count);
 
-    painter->setPen(PMCData::sbColor(sb, GColor(CPLOTMARKER)));
-    painter->setFont(parent->bigfont);
-    string = QString("%1").arg(round(sb));
-    rect = bfm.boundingRect(string);
-    painter->drawText(QPointF((geometry().width() - rect.width()) / 2.0f,
-                              nexty + (bfm.ascent() / 3.0f)), string); // divided by 3 to account for "gap" at top of font
-    nexty += ROWHEIGHT*2;
+    QFontMetricsF tfm(parent->titlefont), bfm(parent->bigfont), sfm(parent->smallfont);
+    for (int i=0; i<count; i++) {
 
-    //
-    // Long term Stress
-    //
-    if (deep > 7) {
+        const Measure &measure = measures[i];
+        const double x = MARGIN + (wide ? i*width : 0);
+        const double y = wide ? 0 : i*height;
 
-        painter->setPen(QColor(200,200,200));
+        painter->setPen(TileStyle::muted(background));
         painter->setFont(parent->titlefont);
-        QString string = QString(tr("Fitness"));
-        QRectF rect = tfm.boundingRect(string);
-        painter->drawText(QPointF(ROWHEIGHT / 2.0f,
-                                      nexty + (tfm.ascent() / 3.0f)), string); // divided by 3 to account for "gap" at top of font
-        nexty += rect.height() + 30;
+        painter->drawText(QPointF(x, y + tfm.height()), measure.name);
 
-        painter->setPen(PMCData::ltsColor(lts, GColor(CPLOTMARKER)));
+        double baseline = y + tfm.height() + (ROWHEIGHT*0.6) + bfm.capHeight();
+        painter->setPen(TileStyle::legible(measure.color, background));
         painter->setFont(parent->bigfont);
-        string = QString("%1").arg(round(lts));
-        rect = bfm.boundingRect(string);
-        painter->drawText(QPointF((geometry().width() - rect.width()) / 2.0f,
-                                  nexty + (bfm.ascent() / 3.0f)), string); // divided by 3 to account for "gap" at top of font
-        nexty += ROWHEIGHT*2;
+        painter->drawText(QPointF(x, baseline), measure.value);
 
-    }
+        // below the value when there is space, otherwise next to it
+        QPointF detail(x, baseline + (sfm.height()*1.2));
+        if (detail.y() > y + height - (ROWHEIGHT*0.2)) detail = QPointF(x + bfm.horizontalAdvance(measure.value) + (ROWHEIGHT*0.3), baseline);
+        painter->setPen(TileStyle::muted(background));
+        painter->setFont(parent->smallfont);
+        painter->drawText(detail, measure.detail);
 
-    //
-    // Short term Stress
-    //
-    if (deep > 11) {
-
-        painter->setPen(QColor(200,200,200));
-        painter->setFont(parent->titlefont);
-        QString string = QString(tr("Fatigue"));
-        QRectF rect = tfm.boundingRect(string);
-        painter->drawText(QPointF(ROWHEIGHT / 2.0f,
-                                  nexty + (tfm.ascent() / 3.0f)), string); // divided by 3 to account for "gap" at top of font
-        nexty += rect.height() + 30;
-
-        painter->setPen(PMCData::stsColor(sts, GColor(CPLOTMARKER)));
-        painter->setFont(parent->bigfont);
-        string = QString("%1").arg(round(sts));
-        rect = bfm.boundingRect(string);
-        painter->drawText(QPointF((geometry().width() - rect.width()) / 2.0f,
-                                  nexty + (bfm.ascent() / 3.0f)), string); // divided by 3 to account for "gap" at top of font
-        nexty += ROWHEIGHT*2;
-
-    }
-
-    //
-    // Ramp Rate
-    //
-    if (deep > 14) {
-
-        painter->setPen(QColor(200,200,200));
-        painter->setFont(parent->titlefont);
-        QString string = QString(tr("Risk"));
-        QRectF rect = tfm.boundingRect(string);
-        painter->drawText(QPointF(ROWHEIGHT / 2.0f,
-                                  nexty + (tfm.ascent() / 3.0f)), string); // divided by 3 to account for "gap" at top of font
-        nexty += rect.height() + 30;
-
-        painter->setPen(PMCData::rrColor(rr, GColor(CPLOTMARKER)));
-        painter->setFont(parent->bigfont);
-        string = QString("%1").arg(round(rr));
-        rect = bfm.boundingRect(string);
-        painter->drawText(QPointF((geometry().width() - rect.width()) / 2.0f,
-                                  nexty + (bfm.ascent() / 3.0f)), string); // divided by 3 to account for "gap" at top of font
-        nexty += ROWHEIGHT*2;
-
+        // separator
+        painter->setPen(QPen(TileStyle::track(background), 4));
+        if (i && wide) painter->drawLine(QPointF(x-MARGIN, ROWHEIGHT*0.6), QPointF(x-MARGIN, geometry().height()-(ROWHEIGHT*0.6)));
     }
 }
 
@@ -3805,9 +3657,9 @@ void ZoneOverviewItem::itemPaint(QPainter *, const QStyleOptionGraphicsItem *, Q
 void DonutOverviewItem::itemPaint(QPainter *painter, const QStyleOptionGraphicsItem *, QWidget *)
 {
     painter->setFont(parent->bigfont);
-    painter->setPen(GColor(CPLOTMARKER));
+    painter->setPen(TileStyle::text(tileBackground(this)));
     painter->drawText(chart->geometry(), Qt::AlignHCenter | Qt::AlignVCenter, value);
-    painter->setPen(QColor(100,100,100));
+    painter->setPen(TileStyle::muted(tileBackground(this)));
     QFontMetrics fm(parent->midfont);
     painter->setFont(parent->midfont);
     painter->drawText(QRectF(0,ROWHEIGHT*2, geometry().width(), fm.ascent()+(ROWHEIGHT*2)), Qt::AlignHCenter | Qt::AlignTop, valuename);
@@ -3857,7 +3709,8 @@ OverviewItemConfig::OverviewItemConfig(ChartSpaceItem *item) : QWidget(NULL), it
     // trends view always has a filter
     if (item->parent->scope & (OverviewScope::TRENDS | OverviewScope::PLAN)) {
         filterEditor = new SearchFilterBox(this, item->parent->context);
-        layout->addRow(tr("Filter"), filterEditor);
+        if (item->type != OverviewItemType::PMC) layout->addRow(tr("Filter"), filterEditor);
+        else filterEditor->hide(); // stress accumulates across all activities
         connect(filterEditor->searchbox, SIGNAL(textChanged(QString)), this, SLOT(dataChanged()));
     }
 
@@ -4448,7 +4301,7 @@ RPErating::paint(QPainter*painter, const QStyleOptionGraphicsItem *, QWidget*)
         painter->fillRect(QRectF(parent->x()+geom.x(), parent->y()+geom.y(), geom.width(),geom.height()), QBrush(darkgray));
     }
 
-    painter->setPen(QPen(color));
+    painter->setPen(TileStyle::legible(color, tileBackground(parent)));
     QFontMetrics tfm(parent->parent->titlefont);
     QRectF rect = tfm.boundingRect(description);
     painter->setFont(parent->parent->titlefont);
@@ -4470,7 +4323,7 @@ RPErating::paint(QPainter*painter, const QStyleOptionGraphicsItem *, QWidget*)
 
         // draw a rectangle with a 5px gap
         painter->setPen(Qt::NoPen);
-        painter->fillRect(geom.x()+parent->x()+(width *(i+1)), parent->y()+geom.y()+ROWHEIGHT*1.5f, width-5, ROWHEIGHT*0.25f, QBrush(GColor(CCARDBACKGROUND).darker(200)));
+        painter->fillRect(geom.x()+parent->x()+(width *(i+1)), parent->y()+geom.y()+ROWHEIGHT*1.5f, width-5, ROWHEIGHT*0.25f, QBrush(TileStyle::track(tileBackground(parent))));
     }
 }
 
@@ -4806,7 +4659,7 @@ BubbleViz::paint(QPainter*painter, const QStyleOptionGraphicsItem *, QWidget*)
             QColor color = point.fill;
             color.setAlpha(alpha);
             painter->setBrush(color);
-            painter->setPen(QColor(150,150,150));
+            painter->setPen(TileStyle::muted(tileBackground(parent)));
 
             double radius = sqrt(size/3.1415927f);
             painter->drawEllipse(center, radius, radius);
@@ -4869,7 +4722,7 @@ BubbleViz::paint(QPainter*painter, const QStyleOptionGraphicsItem *, QWidget*)
             QColor color = point.fill;
             color.setAlpha(alpha);
             painter->setBrush(color);
-            painter->setPen(QColor(150,150,150));
+            painter->setPen(TileStyle::muted(tileBackground(parent)));
 
             double radius = sqrt(size/3.1415927f);
             painter->drawEllipse(center, radius, radius);
@@ -4897,12 +4750,12 @@ BubbleViz::paint(QPainter*painter, const QStyleOptionGraphicsItem *, QWidget*)
     //DIAGpainter->setPen(Qt::yellow);
     //DIAGpainter->drawRect(ytitlespace);
 
-    painter->setPen(QColor(150,150,150));
+    painter->setPen(TileStyle::muted(tileBackground(parent)));
     painter->setFont(parent->parent->smallfont);
     //XXX FIXME XXX painter->drawText(xtitlespace, xlabel, midcenter);
 
     // draw axis, from minx, to maxx (see tufte for 'range' axis on scatter plots
-    QPen axisPen(QColor(150,150,150));
+    QPen axisPen(TileStyle::track(tileBackground(parent)));
     axisPen.setWidth(5);
     painter->setPen(axisPen);
 
@@ -4922,6 +4775,7 @@ BubbleViz::paint(QPainter*painter, const QStyleOptionGraphicsItem *, QWidget*)
         smax = QString("%1").arg(round(maxx+xoff));
     }
 
+    painter->setPen(TileStyle::muted(tileBackground(parent)));
     QFontMetrics sfm(parent->parent->smallfont);
     QRectF bminx = sfm.tightBoundingRect(smin);
     QRectF bmaxx = sfm.tightBoundingRect(smax);
@@ -4930,7 +4784,7 @@ BubbleViz::paint(QPainter*painter, const QStyleOptionGraphicsItem *, QWidget*)
 
     // x-axis title - offset from minx
     QRectF xtitlespace = QRectF(plotarea.x() + (minx*xratio), xlabelspace.bottom(), plotarea.width() - (minx*xratio), ROWHEIGHT);
-    painter->setPen(QColor(150,150,150));
+    painter->setPen(TileStyle::muted(tileBackground(parent)));
     painter->setFont(parent->parent->smallfont);
     painter->drawText(xtitlespace, xlabel, Qt::AlignCenter|Qt::AlignVCenter);
 
@@ -5053,8 +4907,11 @@ Sparkline::paint(QPainter*painter, const QStyleOptionGraphicsItem *, QWidget*)
     if (points.isEmpty() || (max-min)==0) return;
 
     // so draw a line connecting the points
-    double xfactor = (geom.width() - (ROWHEIGHT*6)) / sparkdays;
-    double xoffset = boundingRect().left()+(ROWHEIGHT*3);
+    // from margin to margin, activities also need space for the range on the right
+    const double linewidth = geom.width() - (bigdot ? ROWHEIGHT*3 : (MARGIN-20)*2);
+    double xfactor = linewidth / sparkdays;
+    double xoffset = boundingRect().left()+MARGIN-20;
+    const QColor accent = GColor(CPLOTMARKER);
     double yfactor = (geom.height()-(ROWHEIGHT)) / (max-min);
     double bottom = boundingRect().bottom()-ROWHEIGHT/2;
 
@@ -5068,31 +4925,25 @@ Sparkline::paint(QPainter*painter, const QStyleOptionGraphicsItem *, QWidget*)
             path.lineTo((points[i].x()*xfactor)+xoffset, bottom-((points[i].y()-min)*yfactor));
         }
 
-        if (fill) {
-            QColor fillColor=GColor(CPLOTMARKER);
-            fillColor.setAlpha(64);
-            QPainterPath fillpath = path;
-            fillpath.lineTo((points.last().x()*xfactor)+xoffset,bottom);
-            fillpath.lineTo((points.first().x()*xfactor)+xoffset,bottom);
-            fillpath.lineTo((points.first().x()*xfactor)+xoffset,bottom);
-            fillpath.lineTo((points.first().x()*xfactor)+xoffset, bottom-((points.first().y()-min)*yfactor));
-            painter->fillPath(fillpath, QBrush(fillColor));
-        }
+        // fade out below the line, a total gets more as the area has a meaning
+        QPainterPath fillpath = path;
+        fillpath.lineTo((points.last().x()*xfactor)+xoffset,bottom);
+        fillpath.lineTo((points.first().x()*xfactor)+xoffset,bottom);
+        fillpath.closeSubpath();
+        QColor shade = accent;
+        QLinearGradient gradient(0, boundingRect().top(), 0, bottom);
+        shade.setAlpha(fill ? 120 : 50);
+        gradient.setColorAt(0, shade);
+        shade.setAlpha(0);
+        gradient.setColorAt(1, shade);
+        painter->fillPath(fillpath, gradient);
 
-        // xaxis
-        QPainterPath line;
-        line.moveTo(xoffset, bottom);
-        line.lineTo(xoffset+geom.width()-(ROWHEIGHT*6), bottom);
-        QPen lpen(QColor(100,100,100,75));
-        lpen.setWidth(4);
-        painter->setPen(lpen);
-        painter->drawPath(line);
-
-        QPen pen(QColor(150,150,150));
+        QPen pen(accent);
         pen.setWidth(8);
-        //pen.setStyle(Qt::DotLine);
         pen.setJoinStyle(Qt::RoundJoin);
+        pen.setCapStyle(Qt::RoundCap);
         painter->setPen(pen);
+        painter->setBrush(Qt::NoBrush);
         painter->drawPath(path);
 
         if (bigdot) {
@@ -5100,8 +4951,8 @@ Sparkline::paint(QPainter*painter, const QStyleOptionGraphicsItem *, QWidget*)
             double x = (points.first().x()*xfactor)+xoffset-25;
             double y = bottom-((points.first().y()-min)*yfactor)-25;
             if (std::isfinite(x) && std::isfinite(y)) {
-                painter->setBrush(QBrush(GColor(CPLOTMARKER).darker(150)));
-                painter->setPen(Qt::NoPen);
+                painter->setBrush(accent);
+                painter->setPen(QPen(tileBackground(parent), 10)); // stands clear of the line
                 painter->drawEllipse(QRectF(x, y, 50, 50));
             }
         }
@@ -5248,7 +5099,9 @@ Routeline::paint(QPainter*painter, const QStyleOptionGraphicsItem *, QWidget*)
 {
     painter->save();
 
-    QPen pen(QColor(150,150,150));
+    QPen pen(GColor(CPLOTMARKER));
+    pen.setJoinStyle(Qt::RoundJoin);
+    pen.setCapStyle(Qt::RoundCap);
     painter->setPen(pen);
 
     // draw the route, but scale it to fit what we have
@@ -5355,8 +5208,11 @@ void
 ProgressBar::paint(QPainter*painter, const QStyleOptionGraphicsItem *, QWidget*)
 {
 
-    QRectF box(boundingRect().left() + (ROWHEIGHT*2), boundingRect().top() + ROWHEIGHT, geom.width()-(ROWHEIGHT*4), ROWHEIGHT/3.0);
-    painter->fillRect(box, QBrush(QColor(100,100,100,100)));
+    const double round = ROWHEIGHT/6.0;
+    QRectF box(boundingRect().left() + MARGIN-20, boundingRect().top() + ROWHEIGHT, geom.width()-(MARGIN*2)+40, round*2);
+    painter->setPen(Qt::NoPen);
+    painter->setBrush(TileStyle::track(tileBackground(parent)));
+    painter->drawRoundedRect(box, round, round);
 
     // width of bar
     double factor = (value-start) / (stop-start);
@@ -5365,8 +5221,12 @@ ProgressBar::paint(QPainter*painter, const QStyleOptionGraphicsItem *, QWidget*)
     if (factor > 1) factor = 1;
     if (factor < 0) factor = 0;
 
-    QRectF bar(box.left(), box.top(), box.width() * factor, ROWHEIGHT/3.0);
-    painter->fillRect(bar, QBrush(GColor(CPLOTMARKER)));
+    // never narrower than its rounded ends
+    if (factor > 0) {
+        QRectF bar(box.left(), box.top(), qMax(box.width() * factor, box.height()), box.height());
+        painter->setBrush(GColor(CPLOTMARKER));
+        painter->drawRoundedRect(bar, round, round);
+    }
 
 }
 

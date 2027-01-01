@@ -385,6 +385,9 @@ badconfig:
         // set from the config property
         if (!properties.contains("config")) goto badconfig;
         config = properties["config"].toString();
+
+        // fit the columns the default layout was designed for
+        if (properties.contains("minimumColumns")) setMinimumColumns(properties["minimumColumns"].toString().toInt());
     }
 
     //

@@ -968,6 +968,50 @@ Themes::Themes()
     themes  << add;
     colors.clear();
 
+    // HORIZON, one accent color on deep slate tiles
+    add.name = tr("Horizon Dark");
+    add.dark = true;
+    add.stealth = false;
+    colors << QColor(0x18,0x1c,0x25) // Plot Background
+           << QColor(0x0e,0x11,0x17) // Toolbar and Sidebar Chrome
+           << QColor(0x2d,0xd4,0xbf) // Accent color (markers)
+           << QColor(0xc9,0xd1,0xdd) // Selection color
+           << QColor(0xf5,0xc5,0x42) // Critical Power and W'Bal
+           << QColor(0xff,0x6b,0x6b) // Heartrate
+           << QColor(0x6b,0xcb,0x77) // Speed
+           << QColor(0xff,0xa9,0x4d) // Power
+           << QColor(0x4c,0xc9,0xf0) // Cadence
+           << QColor(0xe8,0x79,0xc9) // Torque
+           << QColor(0x0e,0x11,0x17) // Overview Background
+           << QColor(0x18,0x1c,0x25) // Overview Tile Background
+           << QColor(0x20,0x26,0x33) // Overview Tile Background 2
+           << QColor(0x2a,0x32,0x42); // Overview Tile Background 3
+    add.colors = colors;
+    themes << add;
+    colors.clear();
+
+    // and the same with white tiles on a cool gray
+    add.name = tr("Horizon Light");
+    add.dark = false;
+    add.stealth = false;
+    colors << QColor(0xff,0xff,0xff) // Plot Background
+           << QColor(0xf4,0xf6,0xf8) // Toolbar and Sidebar Chrome
+           << QColor(0x0f,0x8b,0x7d) // Accent color (markers)
+           << QColor(0x5b,0x6b,0x7f) // Selection color
+           << QColor(0x8a,0x4f,0xbf) // Critical Power and W'Bal
+           << QColor(0xe5,0x48,0x4d) // Heartrate
+           << QColor(0x2f,0x9e,0x44) // Speed
+           << QColor(0xe8,0x83,0x0c) // Power
+           << QColor(0x0c,0x8f,0xb3) // Cadence
+           << QColor(0xc2,0x40,0x8f) // Torque
+           << QColor(0xed,0xf0,0xf4) // Overview Background
+           << QColor(0xff,0xff,0xff) // Overview Tile Background
+           << QColor(0xf7,0xf9,0xfb) // Overview Tile Background 2
+           << QColor(0xea,0xee,0xf3); // Overview Tile Background 3
+    add.colors = colors;
+    themes << add;
+    colors.clear();
+
 }
 
 QColor GCColor::getThemeColor(const ColorTheme& theme, int colorIdx)

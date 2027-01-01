@@ -1498,6 +1498,7 @@ void Perspective::translateChartTitles(QList<GcChartWindow*> charts)
     titleMap.insert("Activity Log", tr("Activity Log"));
     titleMap.insert("HrPw", tr("HrPw"));
     titleMap.insert("Tracker", tr("Tracker"));
+    titleMap.insert("Today", tr("Today"));
     titleMap.insert("CP History", tr("CP History"));
     titleMap.insert("Library", tr("Library"));
     titleMap.insert("CV", tr("CV"));
