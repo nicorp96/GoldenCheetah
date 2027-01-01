@@ -240,7 +240,7 @@ class RPEOverviewItem : public ChartSpaceItem
 
         // for setting sparkline & painting
         bool up, showrange;
-        QString value, upper, lower, mean;
+        QString value, upper, lower, mean, change;
         OverviewItemConfig *configwidget;
 };
 
@@ -274,7 +274,7 @@ class MetricOverviewItem : public ChartSpaceItem
         bool up;
         bool showrange = false;
         bool overridden = false;
-        QString value, upper, lower, mean;
+        QString value, upper, lower, mean, change;
 
         Sparkline *sparkline;
 
@@ -388,7 +388,7 @@ class MetaOverviewItem : public ChartSpaceItem
 
         // for numeric metadata items
         bool up, showrange;
-        QString value, upper, lower, mean;
+        QString value, upper, lower, mean, change;
 
         Sparkline *sparkline;
 
@@ -417,7 +417,7 @@ class PMCOverviewItem : public ChartSpaceItem
         void itemPaint(QPainter *painter, const QStyleOptionGraphicsItem *, QWidget *);
         void itemGeometryChanged();
         void setData(RideItem *item);
-        void setDateRange(DateRange) {} // doesn't support trends view
+        void setDateRange(DateRange);
 
         QWidget *config() { return configwidget ; }
 
@@ -426,9 +426,14 @@ class PMCOverviewItem : public ChartSpaceItem
 
         QString symbol;
 
-        double sts, lts, sb, rr, stress;
+        double sts = 0, lts = 0, sb = 0, rr = 0, stress = 0;
+        double ltschange = 0, stschange = 0; // in the last 7 days
 
         OverviewItemConfig *configwidget;
+
+    private:
+
+        void setDate(QDate date);
 };
 
 class ZoneOverviewItem : public ChartSpaceItem

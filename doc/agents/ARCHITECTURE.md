@@ -290,6 +290,13 @@ MainWindow ─┬─ Context (per athlete; signal bus + selection state)
     Web/HTML/Video charts, web-mode Python charts
 - **Overview** (`Charts/Overview.h`) is a configurable tile dashboard; built-in
   layouts are `.gchart` files in `Resources/charts/`.
+  - Tiles get their colours from `Gui/TileStyle.h`, never from fixed values. Users
+    can choose any tile background, so text, lines and bars are derived from it and
+    text always has a contrast of at least 4.5:1 (WCAG AA). `paintValue()` in
+    `OverviewItems.cpp` draws the value, units and change for all tiles.
+  - `overview-trends.gchart` ("Today") is what a newly added Trends Overview
+    starts with, and is also the first chart in `home-perspectives.xml`. Keep the
+    two the same. Saved layouts are never changed by either.
 - **Theming** (`Gui/Colors.h`): a global table of ~110 numbered colour slots
   read with `GColor()`, a fixed list of built-in themes, light/dark inferred from
   background luminance, stylesheets generated in code. High-DPI scaling uses the
@@ -374,7 +381,7 @@ MainWindow ─┬─ Context (per athlete; signal bus + selection state)
   `unittests/unittests.pri.in` to `unittests/unittests.pri`. Tests link object
   files from the `src` build. Coverage: Wahoo client (mocked network), seasons
   and season parsing, phases/mesocycles, units, utils, spline lookup, calendar
-  data, and a signal-safety suite that runs the util checks.
+  data, tile colours, and a signal-safety suite that runs the util checks.
 - There are no unit tests for Metrics or FileIO; `test/` holds data files only.
 - `util/check_unsafe_connects.py` flags `connect(sender, signal, [lambda])`
   without a context object. `util/check_unsafe_tree_child.py` flags

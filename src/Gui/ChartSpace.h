@@ -44,6 +44,7 @@
 // geometry basics
 #define SPACING 80
 #define ROWHEIGHT 80
+#define TILERADIUS (ROWHEIGHT*0.35)
 
 extern double gl_major;
 
@@ -197,6 +198,10 @@ class ChartSpaceItem : public QGraphicsWidget
     public slots:
 
         void geometryChanged();
+
+    private:
+
+        void paintIcon(QPainter *painter, const QRectF &area, const QIcon &icon, bool active);
 };
 
 // we copy the current items and manage their layout (which is an iterative process)

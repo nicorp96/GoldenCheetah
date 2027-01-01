@@ -523,8 +523,8 @@ QT += charts opengl
 
 # Dashboard uses qt charts, so needs at least Qt 5.7
 DEFINES += GC_HAVE_OVERVIEW
-HEADERS += Gui/ChartSpace.h Charts/OverviewItems.h Charts/Overview.h
-SOURCES += Gui/ChartSpace.cpp Charts/OverviewItems.cpp Charts/Overview.cpp
+HEADERS += Gui/TileStyle.h Gui/ChartSpace.h Charts/OverviewItems.h Charts/Overview.h
+SOURCES += Gui/TileStyle.cpp Gui/ChartSpace.cpp Charts/OverviewItems.cpp Charts/Overview.cpp
 
 # generic chart
 DEFINES += GC_HAVE_GENERIC
